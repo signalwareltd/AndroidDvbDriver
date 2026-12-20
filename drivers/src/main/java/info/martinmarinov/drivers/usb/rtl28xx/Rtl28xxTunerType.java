@@ -88,6 +88,18 @@ enum Rtl28xxTunerType {
                 return (data[0] & 0xff) == 0x69;
             },
             (resources, device) -> {
+                if (device.isRtlSdrBlogV4) {
+                    /* RTL-SDR Blog V4 has no slave demod; GPIO0 drives the 4.5V Bias-T so keep it OFF */
+                    device.wrReg(Rtl28xxConst.SYS_GPIO_OUT_VAL, 0x00, 0x01);
+                    device.wrReg(Rtl28xxConst.SYS_GPIO_OUT_EN, 0x00, 0x01);
+                    device.wrReg(Rtl28xxConst.SYS_GPIO_DIR, 0x01, 0x01);
+                    /* GPIO5 high disables the HF upconverter switch for VHF/UHF reception */
+                    device.wrReg(Rtl28xxConst.SYS_GPIO_DIR, 0x00, 0x20);
+                    device.wrReg(Rtl28xxConst.SYS_GPIO_OUT_EN, 0x20, 0x20);
+                    device.wrReg(Rtl28xxConst.SYS_GPIO_OUT_VAL, 0x20, 0x20);
+                    return Rtl28xxSlaveType.SLAVE_DEMOD_NONE;
+                }
+
                 /* power off slave demod on GPIO0 to reset CXD2837ER */
                 device.wrReg(Rtl28xxConst.SYS_GPIO_OUT_VAL, 0x00, 0x01);
                 device.wrReg(Rtl28xxConst.SYS_GPIO_OUT_EN, 0x00, 0x01);
@@ -109,12 +121,6 @@ enum Rtl28xxTunerType {
                         // cxd2837er fails to read the mn88472/ mn88473 register
                         device.ctrlMsg(0xfdd8, Rtl28xxConst.CMD_I2C_RD, data);
                     } catch (DvbException ee) {
-                        if (device.isRtlSdrBlogV4) {
-                            // I've failed so far to make RTL SDR Blog V4 dongle working
-                            // It seems to lock to frequency but doesn't send any data back
-                            // If anyone wants to pick this up, just uncomment the line below and give it a go. Happy to accept pull request.
-                            throw new DvbException(DVB_DEVICE_UNSUPPORTED, resources.getString(R.string.unsupported_tuner_on_device));
-                        }
                         return Rtl28xxSlaveType.SLAVE_DEMOD_NONE;
                     }
                 }
@@ -134,7 +140,7 @@ enum Rtl28xxTunerType {
                     xtal = 28_800_000L;
                 }
                 // Actual tuner xtal and frontend crystals are different
-                return new R820tTuner(0x3a, adapter, CHIP_R828D, xtal, i2GateControl, resources);
+                return new R820tTuner(0x3a, adapter, CHIP_R828D, xtal, i2GateControl, resources, device.isRtlSdrBlogV4);
             }
     );
 

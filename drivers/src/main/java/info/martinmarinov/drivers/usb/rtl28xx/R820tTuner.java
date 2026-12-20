@@ -63,6 +63,7 @@ class R820tTuner implements DvbTuner {
     private final long xtal;
     private final I2GateControl i2GateControl;
     private final Resources resources;
+    private final boolean isRtlSdrBlogV4;
 
     private final static int VCO_POWER_REF = 0x02;
     private final static int VER_NUM = 49;
@@ -85,12 +86,17 @@ class R820tTuner implements DvbTuner {
     private int filCalCode;
 
     R820tTuner(int i2cAddress, Rtl28xxI2cAdapter i2cAdapter, RafaelChip rafaelChip, long xtal, I2GateControl i2GateControl, Resources resources) {
+        this(i2cAddress, i2cAdapter, rafaelChip, xtal, i2GateControl, resources, false);
+    }
+
+    R820tTuner(int i2cAddress, Rtl28xxI2cAdapter i2cAdapter, RafaelChip rafaelChip, long xtal, I2GateControl i2GateControl, Resources resources, boolean isRtlSdrBlogV4) {
         this.i2cAddress = i2cAddress;
         this.i2cAdapter = i2cAdapter;
         this.rafaelChip = rafaelChip;
         this.xtal = xtal;
         this.i2GateControl = i2GateControl;
         this.resources = resources;
+        this.isRtlSdrBlogV4 = isRtlSdrBlogV4;
     }
 
     // IO
@@ -513,8 +519,8 @@ class R820tTuner implements DvbTuner {
         writeRegMask(0x10, 0x00, 0x10);
         /* set pll autotune = 128kHz */
         writeRegMask(0x1a, 0x00, 0x0c);
-        /* set VCO current = 100 */
-        writeRegMask(0x12, 0x80, 0xe0);
+        /* set VCO current = 100 (or max current on Blog V4 for lower phase noise) */
+        writeRegMask(0x12, isRtlSdrBlogV4 ? 0x06 : 0x80, isRtlSdrBlogV4 ? 0xff : 0xe0);
 
         /* Calculate divider */
         int mixDiv = 2;
@@ -599,7 +605,7 @@ class R820tTuner implements DvbTuner {
 
             if (i == 0) {
 			    /* Didn't lock. Increase VCO current */
-                writeRegMask(0x12, 0x60, 0xe0);
+                writeRegMask(0x12, isRtlSdrBlogV4 ? 0x06 : 0x60, isRtlSdrBlogV4 ? 0xe7 : 0xe0);
             }
         }
 
@@ -742,7 +748,8 @@ class R820tTuner implements DvbTuner {
 
         if (rafaelChip == RafaelChip.CHIP_R820T ||
                 rafaelChip == RafaelChip.CHIP_R828S ||
-                rafaelChip == RafaelChip.CHIP_R820C) {
+                rafaelChip == RafaelChip.CHIP_R820C ||
+                isRtlSdrBlogV4) {
             xtalCapValue = XtalCapValue.XTAL_HIGH_CAP_0P;
         } else {
             for (int i = 0; i < 3; i++) {
@@ -919,7 +926,8 @@ class R820tTuner implements DvbTuner {
                 }
                 lnaVthL = 0x53;		/* lna vth 0.84	,  vtl 0.64 */
                 mixerVthL = 0x75;		/* mixer vth 1.04, vtl 0.84 */
-                airCable1In = 0x00;
+                /* Blog V4 routes VHF (< 250 MHz) to cable_1_in (0x40) with air_in off (0x20), UHF to air_in (0x00) */
+                airCable1In = (isRtlSdrBlogV4 && freq < 250_000_000L) ? 0x60 : 0x00;
                 cable2In = 0x00;
                 lnaDischarge = 14;
                 filterCur = 0x40;		/* 10, low */
@@ -1001,6 +1009,11 @@ class R820tTuner implements DvbTuner {
         writeRegMask(0x1e, lnaDischarge, 0x1f);
         /* agc clk 60hz */
         writeRegMask(0x1a, 0x20, 0x30);
+
+        if (isRtlSdrBlogV4) {
+            /* Blog V4 does not drive R828D external VAGC from RTL2832 IF_AGC; use VGA code mode */
+            writeRegMask(0x0c, 0x0a, 0x9f);
+        }
     }
 
     private void genericSetFreq(long freq /* in Hz */, long bw, DeliverySystem deliverySystem) throws DvbException {
@@ -1011,6 +1024,13 @@ class R820tTuner implements DvbTuner {
         setMux(loFreq);
         setPll(loFreq);
         if (!hasLock) throw new DvbException(CANNOT_TUNE_TO_FREQ, resources.getString(R.string.cannot_tune, freq / 1_000_000));
+        if (isRtlSdrBlogV4) {
+            /* Broadcast notch filters: OFF inside AM/FM/VHF-III bands, ON in UHF */
+            int openD = (freq <= 2_200_000L ||
+                    (freq >= 85_000_000L && freq <= 112_000_000L) ||
+                    (freq >= 172_000_000L && freq <= 242_000_000L)) ? 0x00 : 0x08;
+            writeRegMask(0x17, openD, 0x08);
+        }
         sysFreqSel(freq, deliverySystem);
     }
 
