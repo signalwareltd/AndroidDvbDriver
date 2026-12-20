@@ -50,8 +50,8 @@ public class UsbBulkSource implements ByteSource {
     public void open() throws IOException {
         usbHiSpeedBulk = new UsbHiSpeedBulk(usbDeviceConnection, usbEndpoint, numRequests, numPacketsPerReq);
 
-        usbHiSpeedBulk.setInterface(usbInterface);
         usbDeviceConnection.claimInterface(usbInterface.getUsbInterface(), true);
+        usbHiSpeedBulk.setInterface(usbInterface);
         usbHiSpeedBulk.start();
     }
 
